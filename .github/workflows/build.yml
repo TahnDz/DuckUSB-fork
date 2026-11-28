@@ -117,8 +117,10 @@ jobs:
           for APK in app/build/outputs/apk/release/app-release.apk \
                      zygisk/app/build/outputs/apk/release/app-release.apk; do
             "$APKSIGNER" verify --verbose "$APK"
-            ACTUAL=$("$APKSIGNER" verify --print-certs "$APK" | \
-              sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr '[:upper:]' '[:lower:]')
+            ACTUAL=$("$APKSIGNER" verify --print-certs "$APK" 2>&1 | \
+              awk -F': ' '/certificate SHA-256 digest:/ { print tolower($2); exit }' | tr -d '\r')
+            echo "APK signing certificate: $ACTUAL"
+            echo "Pinned manager certificate: $EXPECTED"
             [ "$ACTUAL" = "$EXPECTED" ] || { echo "Signing identity differs from manager pin"; exit 1; }
           done
 
