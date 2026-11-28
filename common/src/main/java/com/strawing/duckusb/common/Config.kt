@@ -2,9 +2,9 @@ package com.strawing.duckusb.common
 
 object Config {
     const val PKG = "com.strawing.duckusb.zygisk"
-    const val MANAGER_CERT_SHA256 = "89a8bef3d2bf55ddbd170356491f87821a966315f2be2c2cdc12fdb9443a088f"
+    const val MANAGER_CERT_SHA256 = "2e907251cc1a4889849a34fd576fda8ef79f548966b865bd926c3f95ab4782d0"
     const val MODULE_ID = "duckusb_zygisk"
-    const val MODULE_VERSION = "2.2.0"
+    const val MODULE_VERSION = "2.2.1"
     const val LIVE_PROPERTY = "duckusb.zygisk.live"
     const val MODULE_DIR = "/data/adb/modules/$MODULE_ID"
     const val MODULE_UPDATE_DIR = "/data/adb/modules_update/$MODULE_ID"
@@ -47,9 +47,11 @@ object Config {
     const val PERSIST_USB_SAFE = "mtp"
 
     // Only the key the property area cannot mask: init's "on property:sys.usb.config=*" rules
-    // reconfigure the gadget from it. persist.sys.usb.config, init.svc.adbd and sys.usb.state
-    // are masked globally by service.sh instead, so hooking them here would duplicate that at
-    // the cost of an inline patch in every scoped app.
+    // reconfigure the gadget from it. The lifecycle property stays truthful. In particular,
+    // init.svc.adbd must never be changed to "stopped" while adbd is still serving sockets: a
+    // detector can independently observe those sockets and turn that impossible combination
+    // into a runtime contradiction. The optional root-side mask handles telemetry properties
+    // without pretending that a running service has been reaped.
     val PROP_OVERRIDES: Map<String, String> = mapOf(
         "sys.usb.config" to "mtp",
     )

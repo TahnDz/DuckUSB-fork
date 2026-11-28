@@ -52,10 +52,11 @@ masked_list() {
     flag frameworkMode || return 1
     flag spoofSettings || return 1
     # sys.usb.config stays out of this: init's "on property:sys.usb.config=*" rules act on it
-    # and reconfigure the gadget, so masking it drops the adb function. sys.usb.state has no
-    # init consumer - init only ever writes it as an echo of sys.usb.config - and masking it
-    # keeps the three readable values consistent, because a half-masked set is its own tell.
-    LIST="persist.sys.usb.config=mtp init.svc.adbd=stopped sys.usb.state=mtp"
+    # and reconfigure the gadget, so masking it drops the adb function. Keep init.svc.adbd
+    # truthful too. resetprop can make it say "stopped" without reaping adbd, leaving the
+    # init socket and JDWP listener next to an impossible lifecycle state. The remaining
+    # telemetry values are safe to mask because they do not claim that adbd has exited.
+    LIST="persist.sys.usb.config=mtp sys.usb.state=mtp"
     echo "$LIST"
     return 0
 }
@@ -72,12 +73,9 @@ RESETPROP=$(find_resetprop) || {
 WAIT=0
 "$RESETPROP" -h 2>&1 | grep -q -- "--wait" && WAIT=1
 
-# Runs for the life of the boot, not a fixed number of passes: init rewrites init.svc.* on
-# every service state change, so a USB mode switch or a stop/start of adbd unmasks it again.
+# Runs for the life of the boot: init rewrites sys.usb.state on USB configuration changes.
 #
-# -n is load-bearing. Going through property_service would fire init's
-# "on property:init.svc.adbd=stopped" rule, which clears sys.usb.ffs.ready and takes the USB
-# gadget down entirely.
+# -n avoids sending property-change notifications to init. Never rewrite lifecycle state.
 while true; do
     if MASKED=$(masked_list); then
         WAIT_KEY=
@@ -88,11 +86,11 @@ while true; do
                 "$RESETPROP" -n "$key" "$want"
                 log -t DuckUSB "$key now reads $(getprop $key) in memory"
             fi
-            [ "$key" = "init.svc.adbd" ] && WAIT_KEY=$key
+            [ "$key" = "sys.usb.state" ] && WAIT_KEY=$key
         done
         if [ "$WAIT" = 1 ] && [ -n "$WAIT_KEY" ]; then
-            # Every adbd restart - USB reconnect, function switch, adb usb/tcpip - rewrites this
-            # key, and that is the same event that makes init rewrite sys.usb.state.
+            # USB function changes rewrite this telemetry key. Waiting here avoids a fixed
+            # polling delay while leaving init.svc.adbd untouched.
             START=$(date +%s)
             "$RESETPROP" -w --timeout "$MASK_INTERVAL" "$WAIT_KEY" "$(getprop $WAIT_KEY)" >/dev/null 2>&1
             # The wait is woken by our own -n write as well, so bound the loop if the key flaps.

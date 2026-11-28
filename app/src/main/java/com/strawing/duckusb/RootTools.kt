@@ -7,13 +7,13 @@ object RootTools {
     const val BOOT_SCRIPT = "/data/adb/service.d/duckusb-usbprop.sh"
     const val USB_PROP = "persist.sys.usb.config"
     const val USB_SAFE = "mtp"
-    const val ADBD_PROP = "init.svc.adbd"
-    const val ADBD_SAFE = "stopped"
 
     // sys.usb.config stays out of this: init's "on property:sys.usb.config=*" rules act on it
-    // and reconfigure the gadget. sys.usb.state has no init consumer, and masking it keeps the
-    // three readable values consistent, because a half-masked set is its own tell.
-    private const val BASE_MASK = "$USB_PROP=$USB_SAFE $ADBD_PROP=$ADBD_SAFE sys.usb.state=mtp"
+    // and reconfigure the gadget. Keep init.svc.adbd truthful too. resetprop can change the
+    // value without stopping adbd, but that leaves a live adbd socket next to a "stopped" init
+    // state, which is exactly the kind of persistent contradiction a detector reports. The
+    // remaining values are telemetry-only and do not claim that the service has exited.
+    private const val BASE_MASK = "$USB_PROP=$USB_SAFE sys.usb.state=mtp"
 
     init {
         Shell.enableVerboseLogging = false
@@ -33,6 +33,11 @@ object RootTools {
 
     fun warm() {
         runCatching { Shell.getShell() }
+        // Existing service.d scripts survive APK updates. Replace the old lifecycle mask
+        // before the next boot; reboot lets init publish the real service state again.
+        if (available() && exec("test -f $BOOT_SCRIPT && grep -q 'init.svc.adbd' $BOOT_SCRIPT").isSuccess) {
+            setPropMask(true)
+        }
     }
 
     fun available(): Boolean = try {
@@ -82,12 +87,11 @@ object RootTools {
      * /data/property/persistent_properties: init seeds sys.usb.config from the persisted
      * value at boot, so writing mtp to disk would bring USB up with no adb interface.
      *
-     * -n is load-bearing for init.svc.adbd too. Going through property_service would fire
-     * init's "on property:init.svc.adbd=stopped" rule, which clears sys.usb.ffs.ready and
-     * takes the USB gadget down entirely.
+     * -n is load-bearing. Going through property_service would fire init's USB reconfiguration
+     * rules, which can clear sys.usb.ffs.ready and take the gadget down entirely.
      *
      * The script re-applies for the life of the boot rather than a fixed number of passes,
-     * because init rewrites init.svc.* whenever the service changes state. It parks on
+     * because init rewrites sys.usb.state whenever the USB configuration changes. It parks on
      * resetprop -w, which returns the moment init rewrites the key, so the mask is restored in
      * milliseconds instead of up to a minute; the timeout is only a floor, and a resetprop
      * without -w falls back to it.
@@ -120,7 +124,7 @@ object RootTools {
                 done
                 if [ "${'$'}W" = 1 ]; then
                     START=${'$'}(date +%s)
-                    "${'$'}RP" -w --timeout ${'$'}MI $ADBD_PROP "${'$'}(getprop $ADBD_PROP)" >/dev/null 2>&1
+                    "${'$'}RP" -w --timeout ${'$'}MI sys.usb.state "${'$'}(getprop sys.usb.state)" >/dev/null 2>&1
                     [ "${'$'}(( ${'$'}(date +%s) - START ))" -le 0 ] && sleep 1
                     continue
                 fi
@@ -165,7 +169,6 @@ object RootTools {
         done
         [ -z "${'$'}RP" ] && exit 1
         [ "${'$'}(getprop $USB_PROP)" = "$USB_SAFE" ] && "${'$'}RP" -n $USB_PROP adb
-        [ "${'$'}(getprop $ADBD_PROP)" = "$ADBD_SAFE" ] && "${'$'}RP" -n $ADBD_PROP running
         TRUE_CFG=${'$'}(cat /sys/class/android_usb/android0/functions 2>/dev/null)
         [ -z "${'$'}TRUE_CFG" ] && TRUE_CFG=mtp,adb
         [ "${'$'}(getprop sys.usb.state)" = "mtp" ] && "${'$'}RP" -n sys.usb.state "${'$'}TRUE_CFG"

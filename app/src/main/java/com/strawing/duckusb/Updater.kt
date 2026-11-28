@@ -20,7 +20,7 @@ import java.net.URL
  */
 object Updater {
 
-    private const val REPO = "Bouteillepleine/DuckUSB"
+    private const val REPO = "TahnDz/DuckUSB-fork"
 
     /**
      * Tag prefix for this variant. The repo also ships the Zygisk module, and GitHub's

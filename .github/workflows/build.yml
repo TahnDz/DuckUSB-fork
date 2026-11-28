@@ -21,6 +21,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
+      - name: Check property mask regression
+        run: python3 -m unittest discover -s tests -v
+
       - name: Fetch native dependencies
         # Not `submodules: recursive` on the checkout: LSPlant declares two test-only
         # submodules over git@github.com:, which a blanket recursive fetch tries (and fails)
@@ -56,7 +59,7 @@ jobs:
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
 
       - name: Decode signing keystore
-        # Never in the repo. A fork without the secrets still builds, just unsigned.
+        # Never in the repo. Fork releases use their own stable signing key.
         env:
           KEYSTORE_B64: ${{ secrets.DUCKUSB_KEYSTORE_BASE64 }}
           LEGACY_KEYSTORE_B64: ${{ secrets.DUCKUSB_LEGACY_KEYSTORE_BASE64 }}
@@ -73,8 +76,7 @@ jobs:
             echo "DUCKUSB_LEGACY_STORE_FILE=$RUNNER_TEMP/duckusb-legacy.jks" >> "$GITHUB_ENV"
             echo "legacy keystore decoded"
           elif [ -n "$KEYSTORE_B64" ]; then
-            echo "::error::DUCKUSB_KEYSTORE_BASE64 is set but DUCKUSB_LEGACY_KEYSTORE_BASE64 is not; a build signed without the lineage cannot update installed copies."
-            exit 1
+            echo "Signing with the fork's own key (no upstream rotation lineage)."
           fi
 
       - name: Build
@@ -104,6 +106,21 @@ jobs:
           chmod +x sign.sh
           ./sign.sh app/build/outputs/apk/release/app-release.apk \
                     zygisk/app/build/outputs/apk/release/app-release.apk
+
+      - name: Verify APK signatures and manager identity
+        if: env.DUCKUSB_STORE_FILE != ''
+        run: |
+          set -euo pipefail
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          EXPECTED=$(sed -n 's/.*MANAGER_CERT_SHA256 = "\([a-f0-9]*\)".*/\1/p' \
+            common/src/main/java/com/strawing/duckusb/common/Config.kt)
+          for APK in app/build/outputs/apk/release/app-release.apk \
+                     zygisk/app/build/outputs/apk/release/app-release.apk; do
+            "$APKSIGNER" verify --verbose "$APK"
+            ACTUAL=$("$APKSIGNER" verify --print-certs "$APK" | \
+              sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr '[:upper:]' '[:lower:]')
+            [ "$ACTUAL" = "$EXPECTED" ] || { echo "Signing identity differs from manager pin"; exit 1; }
+          done
 
       - name: Verify the Xposed APK
         # These files ARE the module as far as the framework is concerned: lose one and the
@@ -256,6 +273,7 @@ jobs:
           fi
 
       - name: Publish to the Xposed module repository
+        if: github.repository == 'Bouteillepleine/DuckUSB'
         # LSPosed's manager does not read this repo. It reads
         # Xposed-Modules-Repo/com.strawing.duckusb, a separate listing with its own releases
         # tagged {versionCode}-{versionName}, and an APK must be attached or the module never

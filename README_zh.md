@@ -22,3 +22,6 @@
 | `adb_enabled`、`adb_wifi_enabled`、`development_settings_enabled` | `0` |
 | `persist.sys.usb.config` | 仅在属性区中为 `mtp`；持久化的 `adb` 重启后保留 |
 | USB 调试通知 | 拦截，开机时的那条会被取消 |
+
+可选的属性屏蔽不会改写 `init.svc.adbd`。该生命周期属性保持真实值，避免 adbd 仍在运行且
+socket 仍可见时却显示为 `stopped`，从而产生运行时矛盾；只屏蔽设置提供程序和遥测属性。

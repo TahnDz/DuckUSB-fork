@@ -103,7 +103,7 @@ object Config {
         // Detectors look at sys.usb.state / sys.usb.config / init.svc.adbd; none need ffs.ready.
         "sys.usb.config" to "mtp",
         "sys.usb.state" to "mtp",
-        "init.svc.adbd" to "stopped",
+        // Keep the lifecycle state truthful: adbd may still expose init, JDWP and TLS sockets.
         // persist.sys.usb.config stays UNSPOOFED, and the reason is now measured rather than
         // assumed. Spoofing it is safe (we never write; init/system_server/MTP are all out of
         // reach) but it is counter-productive: Duck Detector reads each property three ways —
@@ -113,7 +113,7 @@ object Config {
         // true of every developer's phone — into "Property source mismatch / Diverged", which
         // only active hooking can produce. Truthful is quieter than inconsistent.
         //
-        // The same divergence exists for the three keys above; Duck Detector simply does not
+        // The same divergence exists for the two keys above; Duck Detector simply does not
         // cross-check those. Any detector that compares an in-process read against `getprop`
         // output can spot this whole layer, which is a known limit of read-side property spoofing.
     )
